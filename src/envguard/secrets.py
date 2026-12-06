@@ -31,6 +31,32 @@ ASSIGNMENT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A name containing "SECRET" (or TOKEN/PASSWORD/...) is not evidence of a
+# credential - the value must look secret-shaped too. Lowercase word sequences
+# like "ng_plus_secret" or "new_game_plus" are names, not tokens.
+_WORD_ONLY_RE = re.compile(r"^[a-z][a-z0-9]*(?:[_-][a-z0-9]+)*$")
+
+
+def _looks_secret_shaped(value: str) -> bool:
+    """Decide from the value alone whether this is plausibly a credential."""
+    value = value.strip()
+    if len(value) < 12 or " " in value:
+        return False
+    entropy = shannon_entropy(value)
+    if _WORD_ONLY_RE.match(value) and entropy < 4.5:
+        # snake_case lowercase words: names, slugs, enum values - not tokens.
+        return False
+    classes = sum([
+        bool(re.search(r"[a-z]", value)),
+        bool(re.search(r"[A-Z]", value)),
+        bool(re.search(r"[0-9]", value)),
+        bool(re.search(r"[^A-Za-z0-9]", value)),
+    ])
+    if classes >= 2 and entropy >= 3.5:
+        return True
+    return entropy >= 4.2
+
+
 # Values that look secret-ish but obviously are not.
 PLACEHOLDER_RE = re.compile(
     r"^(?:|x{3,}|\*{3,}|\.{3,}|changeme|change_me|your[_-]?\w*|replace[_-]?\w*|todo|tbd|none|null|"
@@ -92,10 +118,9 @@ def scan_line_for_secrets(line: str, path: Path, lineno: int) -> list[SecretFind
         value = match.group("value")
         if _is_placeholder(value):
             continue
+        if not _looks_secret_shaped(value):
+            continue          # the key says SECRET; the value says otherwise
         entropy = shannon_entropy(value)
-        # Long + random enough to be a real credential rather than a sentence.
-        if entropy < 3.0 or " " in value:
-            continue
         confidence = "high" if entropy >= 4.0 and len(value) >= 16 else "medium"
         findings.append(SecretFinding(
             rule=f"hardcoded-{match.group('key').lower()}",

@@ -84,16 +84,29 @@ SAMPLE_TOKEN = "ghp_documentationexampleonly000000000"  # envguard:allow
 | Language | Patterns |
 | --- | --- |
 | Python | `os.getenv("X")`, `os.environ["X"]`, `os.environ.get("X")` |
-| Node | `process.env.X`, `process.env["X"]` |
-| Vite / browser | `import.meta.env.X` |
+| Node | `process.env.X`, `process.env["X"]`, destructured `const { X } = process.env` (multi-line too) |
+| Vite / browser | `import.meta.env.X`, `import.meta.env["X"]`, destructured `const { X } = import.meta.env` |
 | Go | `os.Getenv("X")` |
-| Shell / compose / Terraform | `${X}`, `${X:-default}` |
+| Shell (`.sh`/`.bash`) | `${X}`, `${X:-default}`, `$X` |
+
+Matching is language-aware: each pattern only applies to the file types where
+the syntax is meaningful. `${FOO}` in a `.js` file is a template-literal
+interpolation, not an environment variable, so JavaScript files are reported
+only via `process.env` / `import.meta.env` — including `const { A, B: b } = process.env`
+destructuring. In plain YAML, `${X}` is not treated as an env read at all.
 
 **Credentials**, by provider signature and by entropy:
 
 AWS access keys · GitHub tokens (`ghp_`/`gho_`/`ghs_`) · Slack tokens · Stripe keys · OpenAI keys · Google API keys · PEM private key blocks · JWTs · DB connection strings with inline passwords · any `*_SECRET`/`*_TOKEN`/`*_PASSWORD` assignment whose value has high Shannon entropy.
 
 Placeholders (`changeme`, `your-key-here`, `${VAULT}`, `<redacted>`) are deliberately ignored, so a clean repo stays quiet. **Findings are always redacted** — envguard never prints a full credential into a CI log.
+
+A variable *name* containing `SECRET` is not treated as proof of a credential.
+Assignments are judged on the shape of the value too: a string of lowercase
+word segments (`ng_plus_secret = "complete"`) is a name, not a token, and is
+not reported. Provider signatures (the high-confidence rules) are unaffected,
+and entropy thresholds still separate `"please choose a strong password"`
+(prose, ~3.0 bits) from `"Zx9Qw2Lm8Rt4Vb7Np1Kd6Hs3"` (random, ~4.3 bits).
 
 ## Use it in CI
 
@@ -135,7 +148,7 @@ repos:
 2. **Regex-match** env access patterns per line, recording file + line number. Comment lines are skipped so documented-but-dead vars don't create noise.
 3. **Parse** the reference `.env.example` with the same rules python-dotenv uses (`export`, quotes, inline comments) — without the dependency.
 4. **Diff** the two sets: `used - declared` = missing, `declared - used` = dead config.
-5. **Entropy-score** candidate secrets. Shannon entropy per character separates `"please choose a strong password"` (~3.0 bits, prose) from `"Zx9Qw2Lm8Rt4Vb7Np1Kd6Hs3"` (~4.3 bits, random). Provider-signature matches skip the entropy gate entirely.
+5. **Entropy-score** candidate secrets. Shannon entropy per character separates `"please choose a strong password"` (~3.0 bits, prose) from `"Zx9Qw2Lm8Rt4Vb7Np1Kd6Hs3"` (~4.3 bits, random). Provider-signature matches skip the entropy gate; name-matches additionally require a secret-shaped value (length, character-class mix, and not a lowercase word sequence).
 
 ## Exit codes
 
@@ -149,7 +162,7 @@ repos:
 
 ```bash
 pip install -e ".[dev]"
-pytest -q          # 27 tests
+pytest -q          # 39 tests
 ruff check .
 ```
 
